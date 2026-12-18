@@ -1,0 +1,505 @@
+---
+const scenarios = [
+  { key: "pr", label: "Pull request", summary: "GitHub checks the proposed code. Pull requests never deploy." },
+  { key: "frontend", label: "Frontend", summary: "A frontend-only push can reuse the existing backend and go straight to hosting." },
+  { key: "backend", label: "Backend", summary: "Deploy the backend with temporary AWS credentials, then publish the frontend." },
+];
+
+const exchanges = [
+  {
+    title: "Authenticate with OIDC",
+    source: "GitHub Actions",
+    command: "id-token: write",
+    request: "JWT + role ARN",
+    response: "Credentials",
+    target: "AWS IAM + STS",
+    description: "Role trust policy",
+    icon: "iam",
+    detail: "The credentials action requests a signed OpenID Connect token from GitHub. AWS STS validates the token against the IAM role’s trust policy through AssumeRoleWithWebIdentity and returns temporary credentials to the runner.",
+  },
+  {
+    title: "Deploy the backend",
+    source: "Amplify CLI",
+    command: "ampx pipeline-deploy",
+    request: "Signed API calls",
+    target: "Amplify Gen 2",
+    description: "Branch backend",
+    icon: "amplify",
+    detail: "The runner signs AWS requests with the temporary credentials. The role limits which operations it can perform. The workflow passes dev or main to the CLI and waits for the deployment to succeed before triggering hosting.",
+  },
+  {
+    title: "Publish and verify",
+    source: "GitHub Actions",
+    command: "hosting.sh",
+    request: "Webhook",
+    response: "revision.txt",
+    target: "Amplify Hosting",
+    description: "Branch frontend",
+    icon: "amplify",
+    detail: "The runner checks the branch tip again and calls its webhook. Amplify generates the backend outputs, builds the site and publishes a SHA-256 digest of the commit ID. The runner polls revision.txt up to 40 times and fails the job if the expected digest never appears.",
+    hosting: true,
+  },
+];
+---
+
+<div class="diagram-slot">
+  <figure class="deployment" aria-labelledby="deployment-title">
+    <figcaption class="heading">
+      <span id="deployment-title">CI/CD authentication with OIDC</span>
+      <button type="button" class="expand" aria-label="Expand diagram" hidden>
+        <svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+          <path d="M3 8V3h5m4 0h5v5M3 12v5h5m4 0h5v-5" />
+        </svg>
+      </button>
+    </figcaption>
+    <fieldset hidden>
+      <legend>Deployment scenario</legend>
+      {scenarios.map(({ key, label, summary }) => (
+        <label>
+          <input type="radio" name="brew-scenario" value={key} data-summary={summary} checked={key === "backend"} />
+          <span>{label}</span>
+        </label>
+      ))}
+    </fieldset>
+    <div class="description" role="status">{scenarios[2].summary}</div>
+
+    <div class="flow">
+      <details class="validation">
+        <summary>
+          <img src="/diagrams/brewmaster/github.svg" alt="" width="32" height="32" />
+          <span>
+            <strong>Validate the change</strong>
+            <span class="sub">GitHub Actions · Type check, lint, tests and CI build</span>
+          </span>
+        </summary>
+        <div class="info">
+          Both <code>dev</code> and <code>main</code> inspect changed files.
+          Documentation-only changes can skip the build. Pull requests stop
+          here. For a push, the runner checks that the commit is still the
+          branch tip. If the previous push did not succeed at the expected
+          commit, the workflow runs the full deployment.
+        </div>
+      </details>
+
+      {exchanges.map((step) => (
+        <details class:list={["exchange", { hosting: step.hosting }]} data-route={step.hosting ? "publish" : "backend"}>
+          <summary>
+            <strong>{step.title}</strong>
+            <span class="transaction">
+              <span class="endpoint">
+                <span>{step.source}</span>
+                <code>{step.command}</code>
+              </span>
+              <span class="arrows">
+                <span>{step.request}</span>
+                {step.response && <span class="return">{step.response}</span>}
+              </span>
+              <span class="endpoint target">
+                <img src={`/diagrams/brewmaster/${step.icon}.svg`} width="32" height="32" alt="" />
+                <span>{step.target}</span>
+                <span class="sub">{step.description}</span>
+              </span>
+            </span>
+          </summary>
+          <div class="info">{step.detail}</div>
+        </details>
+      ))}
+    </div>
+  </figure>
+  <dialog aria-labelledby="deployment-title"></dialog>
+</div>
+
+<script>
+  const slot = document.querySelector<HTMLElement>(".diagram-slot")!;
+  const diagram = slot.querySelector("figure")!;
+  const scenarios = diagram.querySelector("fieldset")!;
+  const description = diagram.querySelector<HTMLElement>(".description")!;
+  const exchanges = diagram.querySelectorAll<HTMLDetailsElement>("[data-route]");
+
+  function selectScenario() {
+    const choice = scenarios.querySelector<HTMLInputElement>(":checked")!;
+    description.textContent = choice.dataset.summary!;
+    for (const exchange of exchanges) {
+      exchange.hidden = choice.value === "pr" ||
+        (choice.value === "frontend" && exchange.dataset.route === "backend");
+    }
+  }
+
+  scenarios.hidden = false;
+  scenarios.addEventListener("change", selectScenario);
+  selectScenario();
+
+  const dialog = slot.querySelector("dialog")!;
+  const expand = diagram.querySelector<HTMLButtonElement>(".expand")!;
+  expand.hidden = false;
+  expand.addEventListener("click", () => {
+    if (dialog.open) {
+      dialog.close();
+      return;
+    }
+    slot.style.minHeight = diagram.offsetHeight + "px";
+    dialog.append(diagram);
+    expand.setAttribute("aria-label", "Close expanded diagram");
+    dialog.showModal();
+    dialog.scrollTop = 0;
+    expand.focus();
+  });
+
+  dialog.addEventListener("close", () => {
+    slot.prepend(diagram);
+    slot.style.minHeight = "";
+    expand.setAttribute("aria-label", "Expand diagram");
+    expand.focus({ preventScroll: true });
+  });
+</script>
+
+<style>
+  .diagram-slot {
+    margin-block: 28px;
+    container-type: inline-size;
+  }
+
+  .deployment {
+    --signal: #e9b976;
+    --pad: clamp(14px, 3.4cqi, 26px);
+    color: var(--muted);
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    font-size: 14px;
+    line-height: 1.5;
+  }
+
+  :global([data-palette="blue"]) .deployment {
+    --signal: var(--accent);
+  }
+
+  .heading,
+  .validation summary {
+    display: flex;
+    gap: 14px;
+    align-items: center;
+  }
+
+  .heading {
+    justify-content: space-between;
+    padding: 14px var(--pad) 10px;
+  }
+
+  figcaption {
+    color: var(--text);
+    font-size: 21px;
+    font-weight: 600;
+    letter-spacing: -0.025em;
+    line-height: 1.25;
+  }
+
+  .expand {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 44px;
+    height: 44px;
+    margin-right: -10px;
+    border: none;
+    color: var(--muted);
+    background: none;
+  }
+
+  .expand:hover,
+  summary:hover strong {
+    color: var(--signal);
+  }
+
+  fieldset {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    padding: 4px;
+    min-width: 0;
+    margin: 0 var(--pad);
+    background: var(--bg);
+    border: 1px solid var(--line);
+    border-radius: 7px;
+  }
+
+  legend,
+  input {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+  }
+
+  label span {
+    display: grid;
+    place-items: center;
+    min-height: 42px;
+    text-align: center;
+    cursor: pointer;
+    font-weight: 600;
+    border: 1px solid transparent;
+    border-radius: 4px;
+  }
+
+  label:hover span {
+    color: var(--text);
+  }
+
+  input:checked + span {
+    color: var(--signal);
+    border-color: color-mix(in srgb, var(--signal) 32%, transparent);
+    background: color-mix(in srgb, var(--signal) 11%, var(--surface));
+  }
+
+  input:focus-visible + span {
+    outline: 2px solid var(--accent);
+  }
+
+  .description {
+    margin: 12px var(--pad) 18px;
+    text-wrap: pretty;
+  }
+
+  .flow {
+    padding: var(--pad);
+    background: radial-gradient(var(--line) 0.8px, transparent 1px) 50% 50% / 15px 15px;
+    border-top: 1px solid var(--line);
+  }
+
+  details {
+    position: relative;
+    border: 1px solid var(--line);
+    border-radius: 7px;
+    background: var(--surface-raised);
+  }
+
+  summary {
+    position: relative;
+    padding: 15px 18px;
+    list-style: none;
+  }
+
+  summary::-webkit-details-marker {
+    display: none;
+  }
+
+  summary::after {
+    content: "";
+    position: absolute;
+    right: 20px;
+    top: 20px;
+    width: 7px;
+    height: 7px;
+    transform: rotate(45deg);
+    border: solid var(--muted);
+    border-width: 0 1.5px 1.5px 0;
+  }
+
+  details[open] summary::after {
+    transform: rotate(225deg);
+  }
+
+  summary strong {
+    display: block;
+    font-size: 16px;
+    padding-right: 25px;
+  }
+
+  .validation summary {
+    padding-right: 38px;
+  }
+
+  .sub,
+  code {
+    display: block;
+    color: var(--muted);
+    font-size: 13px;
+  }
+
+  .exchange {
+    margin-top: 28px;
+  }
+
+  .exchange::before,
+  .exchange::after {
+    content: "";
+    position: absolute;
+    left: 34px;
+    top: -29px;
+    height: 28px;
+    border-left: 1px solid var(--signal);
+  }
+
+  .exchange::after {
+    left: 30px;
+    top: -7px;
+    height: 0;
+    border-inline: 4px solid transparent;
+    border-top: 6px solid var(--signal);
+  }
+
+  .hosting {
+    --signal: var(--muted);
+  }
+
+  .hosting::before {
+    border-left-style: dashed;
+  }
+
+  .transaction {
+    display: grid;
+    grid-template-columns: 1fr 26% 1fr;
+    align-items: center;
+    gap: 16px;
+    margin-top: 14px;
+  }
+
+  .endpoint {
+    color: var(--text);
+    font-weight: 500;
+  }
+
+  .target {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    align-items: center;
+    column-gap: 10px;
+  }
+
+  .target img {
+    grid-row: span 2;
+  }
+
+  .arrows {
+    color: var(--signal);
+    font: 12px/1.4 Consolas, monospace;
+    text-align: center;
+  }
+
+  .arrows span {
+    display: block;
+    position: relative;
+    padding-block: 3px;
+    border-bottom: 1px solid;
+  }
+
+  .arrows span::after {
+    content: "";
+    position: absolute;
+    right: 0;
+    bottom: -4px;
+    width: 0;
+    height: 0;
+    border-block: 3.5px solid transparent;
+    border-left: 7px solid;
+  }
+
+  .arrows .return {
+    margin-top: 12px;
+    border-width: 1px 0 0;
+    border-style: solid;
+  }
+
+  .arrows .return::after {
+    left: 0;
+    right: auto;
+    top: -4px;
+    bottom: auto;
+    transform: rotate(180deg);
+  }
+
+  .hosting .arrows span {
+    border-bottom-style: dashed;
+  }
+
+  .hosting .arrows .return {
+    border-top-style: dashed;
+  }
+
+  .info {
+    border-top: 1px solid var(--line);
+    padding: 14px 18px;
+    text-wrap: pretty;
+  }
+
+  .info code {
+    display: inline;
+    color: var(--text);
+  }
+
+  dialog {
+    width: min(960px, 96vw);
+    max-height: 94dvh;
+    padding: 0;
+    border: 0;
+    border-radius: 10px;
+    background: var(--surface);
+    container-type: inline-size;
+  }
+
+  :global(html:has(.diagram-slot dialog[open])) {
+    overflow: hidden;
+  }
+
+  dialog::backdrop {
+    background: rgb(0 0 0 / 80%);
+  }
+
+  dialog .heading {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background: var(--surface);
+  }
+
+  dialog .expand svg {
+    display: none;
+  }
+
+  dialog .expand::after {
+    content: "×";
+    font-size: 26px;
+  }
+
+  @container (max-width: 570px) {
+    .transaction {
+      grid-template-columns: 1fr;
+      gap: 10px;
+    }
+
+    .arrows {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px 14px;
+      padding-block: 2px;
+    }
+
+    .arrows span,
+    .arrows .return,
+    .hosting .arrows span {
+      margin: 0;
+      border: 0;
+      padding: 0;
+    }
+
+    .arrows span::after {
+      display: none;
+    }
+
+    .arrows span::before {
+      content: "↓ ";
+    }
+
+    .arrows .return::before {
+      content: "↑ ";
+    }
+
+    label span {
+      font-size: 13px;
+    }
+
+    .heading {
+      padding-block: 14px;
+    }
+  }
+</style>

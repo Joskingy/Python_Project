@@ -11,6 +11,7 @@ order: 1
 ---
 
 import BrewArchitecture from "../../components/BrewArchitecture.astro";
+import BrewDeployment from "../../components/BrewDeployment.astro";
 
 ## The project and my role
 
@@ -28,11 +29,11 @@ The architecture illustration summarizes the reviewed development branch. Develo
 
 ## Deployment workflow
 
-I contributed deployment workflows for development and main, with validation before the deployment job and deployment limited to push events. I added the GitHub OIDC permissions used by the AWS credentials action to assume a role.
+I added the GitHub Actions permissions that let BrewMaster deploy its backend with short-lived AWS credentials. The workflows for `dev` and `main` check pull requests and reserve deployment for pushes. When only the frontend changes, the workflow can skip the AWS role exchange and go straight to the hosting webhook.
 
-I also corrected the frontend build sequence. The deployment job deploys the selected Amplify backend, generates that environment's outputs, verifies the configuration file exists, and builds the frontend against those outputs. It then triggers Amplify Hosting through an environment-specific webhook.
+<BrewDeployment />
 
-The development branch's hosting configuration generates backend outputs before building the frontend. This gives the delivery process a clear order between backend deployment, frontend configuration, and hosting.
+I also corrected the build order. Amplify Hosting generates the selected branch’s backend configuration before it builds the frontend. The workflow then checks the published revision, so a successful webhook request alone can’t mark a release as complete.
 
 ## Troubleshooting AppSync recovery
 
